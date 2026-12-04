@@ -48,7 +48,17 @@ type sqliFolder struct {
 // parses and folds input, up to 5 tokens
 func (s *sqliState) fold() int {
 	f := sqliFolder{s: s, more: true}
-	if !f.skipLeadingTokens() {
+
+	// Skip all initial comments, left parentheses, SQL types and unary
+	// operators.
+	s.current = &s.tokenVec[0]
+	for f.more {
+		f.more = s.tokenize()
+		if !isSkippedLeadingToken(s.current) {
+			break
+		}
+	}
+	if !f.more {
 		// if input was only comments, unary or (, then exit
 		return 0
 	}
@@ -63,19 +73,8 @@ func (s *sqliState) fold() int {
 	return f.finish()
 }
 
-// skipLeadingTokens skips all initial comments, left parentheses, SQL types
-// and unary operators, and reports whether there is another token.
-func (f *sqliFolder) skipLeadingTokens() bool {
-	f.s.current = &f.s.tokenVec[0]
-	for f.more {
-		f.more = f.s.tokenize()
-		if !isSkippedLeadingToken(f.s.current) {
-			break
-		}
-	}
-	return f.more
-}
-
+// isSkippedLeadingToken reports whether fold skips t when it starts the
+// input.
 func isSkippedLeadingToken(t *sqliToken) bool {
 	switch t.category {
 	case sqliTokenTypeComment, sqliTokenTypeLeftParenthesis, sqliTokenTypeSQLType:
@@ -147,20 +146,27 @@ func (f *sqliFolder) finish() int {
 }
 
 // readTokens tokenizes until there are n unfolded tokens (pos-left), the
-// token array is full or the input ends. Comments are not stored in the token
-// array: the latest is kept in lastComment instead. This is the C "get up to
-// two tokens" loop and its "get one more token" twin.
+// token array is full or the input ends. This is the C "get up to two tokens"
+// loop and its "get one more token" twin. It is kept small enough to inline,
+// as it often has nothing to read.
 func (f *sqliFolder) readTokens(n int) {
 	for f.more && f.pos <= maxTokens && f.pos-f.left < n {
-		f.s.current = &f.s.tokenVec[f.pos]
-		f.more = f.s.tokenize()
-		if f.more {
-			if f.s.current.category == sqliTokenTypeComment {
-				f.lastComment = *f.s.current
-			} else {
-				f.lastComment.category = byteNull
-				f.pos++
-			}
+		f.readToken()
+	}
+}
+
+// readToken tokenizes one token into tokenVec[pos]. Comments are not kept in
+// the token array: the latest is kept in lastComment instead, and any other
+// token clears it.
+func (f *sqliFolder) readToken() {
+	f.s.current = &f.s.tokenVec[f.pos]
+	f.more = f.s.tokenize()
+	if f.more {
+		if f.s.current.category == sqliTokenTypeComment {
+			f.lastComment = *f.s.current
+		} else {
+			f.lastComment.category = byteNull
+			f.pos++
 		}
 	}
 }
@@ -204,72 +210,96 @@ func (s *sqliState) isFiveTokenFoldPattern() bool {
 }
 
 // foldTwoTokens runs the C two-token rules on tokenVec[left] and
-// tokenVec[left+1], in order, until one matches. It is split in three only to
-// keep each function's complexity low.
+// tokenVec[left+1] until one matches.
+//
+// In C the 16 rules form one if/else-if chain. Rules 1 to 15 each require a
+// particular category of the left token, so instead of trying all of them in
+// turn this dispatches on that category to the rules that can match it,
+// still in C order; skipping a rule that cannot match is what the chain does
+// too. Rule 16 is the only one that ignores the left token and is last in C,
+// so it runs after the others. Every rule helper still checks its full C
+// condition, left category included.
 func (f *sqliFolder) foldTwoTokens() foldAction {
 	a, b := &f.s.tokenVec[f.left], &f.s.tokenVec[f.left+1]
-	act := f.foldTwoTokensWords(a, b)
-	if act == foldNoMatch {
-		act = f.foldTwoTokensTypes(a, b)
+	act := foldNoMatch
+	switch a.category {
+	case sqliTokenTypeString:
+		act = f.foldStringString(a, b) // 1
+	case sqliTokenTypeSemiColon:
+		act = f.foldTwoTokensAfterSemicolon(a, b) // 2, 6
+	case sqliTokenTypeOperator, sqliTokenTypeLogicOperator:
+		act = f.foldTwoTokensAfterOperator(a, b) // 3, 5, 9
+	case sqliTokenTypeLeftParenthesis:
+		act = f.foldTwoTokensAfterLeftParen(a, b) // 4, 13
+	case sqliTokenTypeKeyword, sqliTokenTypeBareWord, sqliTokenTypeUnion, sqliTokenTypeFunction,
+		sqliTokenTypeExpression, sqliTokenTypeTSQL, sqliTokenTypeSQLType, sqliTokenTypeVariable:
+		act = f.foldTwoTokensAfterWord(a, b) // 5, 7, 8, 10
+	case sqliTokenTypeCollate, sqliTokenTypeBackslash, sqliTokenTypeRightParenthesis, sqliTokenTypeLeftBrace:
+		act = f.foldTwoTokensAfterPunctuation(a, b) // 11, 12, 14, 15
 	}
-	if act == foldNoMatch {
-		act = f.foldTwoTokensBrackets(a, b)
-	}
-	return act
-}
-
-// foldTwoTokensWords runs the first seven two-token rules.
-func (f *sqliFolder) foldTwoTokensWords(a, b *sqliToken) foldAction {
-	if act := f.foldStringString(a, b); act != foldNoMatch {
+	if act != foldNoMatch {
 		return act
 	}
+	return f.foldRightBrace(b) // 16
+}
+
+// foldTwoTokensAfterSemicolon runs two-token rules 2 and 6.
+func (f *sqliFolder) foldTwoTokensAfterSemicolon(a, b *sqliToken) foldAction {
 	if act := f.foldSemicolonSemicolon(a, b); act != foldNoMatch {
 		return act
 	}
-	if act := f.foldOperatorUnary(a, b); act != foldNoMatch {
-		return act
-	}
-	if act := f.foldLeftParenUnary(a, b); act != foldNoMatch {
+	return f.foldSemicolonIf(a, b)
+}
+
+// foldTwoTokensAfterOperator runs two-token rule 3, then rules 5 and 9 for an
+// operator (neither can match a logic operator).
+func (f *sqliFolder) foldTwoTokensAfterOperator(a, b *sqliToken) foldAction {
+	if act := f.foldOperatorUnary(a, b); act != foldNoMatch || a.category != sqliTokenTypeOperator {
 		return act
 	}
 	if act := f.foldMergeWords(a, b); act != foldNoMatch {
 		return act
 	}
-	if act := f.foldSemicolonIf(a, b); act != foldNoMatch {
-		return act
-	}
-	return f.foldFunctionLikeWord(a, b)
+	return f.foldLikeOperator(a, b)
 }
 
-// foldTwoTokensTypes runs the next five two-token rules.
-func (f *sqliFolder) foldTwoTokensTypes(a, b *sqliToken) foldAction {
-	if act := f.foldInKeyword(a, b); act != foldNoMatch {
+// foldTwoTokensAfterLeftParen runs two-token rules 4 and 13.
+func (f *sqliFolder) foldTwoTokensAfterLeftParen(a, b *sqliToken) foldAction {
+	if act := f.foldLeftParenUnary(a, b); act != foldNoMatch {
 		return act
 	}
-	if act := f.foldLikeOperator(a, b); act != foldNoMatch {
+	return f.foldLeftParens(a, b)
+}
+
+// foldTwoTokensAfterWord runs two-token rule 5, then whichever of rules 7, 8
+// and 10 the left token's category allows.
+func (f *sqliFolder) foldTwoTokensAfterWord(a, b *sqliToken) foldAction {
+	if act := f.foldMergeWords(a, b); act != foldNoMatch {
 		return act
 	}
-	if act := f.foldSQLType(a, b); act != foldNoMatch {
-		return act
+	switch a.category {
+	case sqliTokenTypeBareWord, sqliTokenTypeVariable:
+		return f.foldFunctionLikeWord(a, b) // 7
+	case sqliTokenTypeKeyword:
+		return f.foldInKeyword(a, b) // 8
+	case sqliTokenTypeSQLType:
+		return f.foldSQLType(a, b) // 10
 	}
+	return foldNoMatch
+}
+
+// foldTwoTokensAfterPunctuation runs two-token rules 11, 12, 14 and 15.
+func (f *sqliFolder) foldTwoTokensAfterPunctuation(a, b *sqliToken) foldAction {
 	if act := f.foldCollate(a, b); act != foldNoMatch {
 		return act
 	}
-	return f.foldBackslash(a, b)
-}
-
-// foldTwoTokensBrackets runs the last four two-token rules.
-func (f *sqliFolder) foldTwoTokensBrackets(a, b *sqliToken) foldAction {
-	if act := f.foldLeftParens(a, b); act != foldNoMatch {
+	if act := f.foldBackslash(a, b); act != foldNoMatch {
 		return act
 	}
 	if act := f.foldRightParens(a, b); act != foldNoMatch {
 		return act
 	}
-	if act := f.foldLeftBrace(a, b); act != foldNoMatch {
-		return act
-	}
-	return f.foldRightBrace(b)
+	return f.foldLeftBrace(a, b)
 }
 
 // FOLD: "ss" -> "s"
@@ -579,25 +609,32 @@ func (f *sqliFolder) foldRightBrace(b *sqliToken) foldAction {
 }
 
 // foldThreeTokens runs the C three-token rules on tokenVec[left],
-// tokenVec[left+1] and tokenVec[left+2], in order, until one matches. It is
-// split in two only to keep each function's complexity low.
+// tokenVec[left+1] and tokenVec[left+2] until one matches.
+//
+// As in foldTwoTokens, every one of the 14 rules requires a particular
+// category of the left token, so this dispatches on that category to the
+// rules that can match it, still in C order. Every rule helper still checks
+// its full C condition.
 func (f *sqliFolder) foldThreeTokens() foldAction {
 	a, b, c := &f.s.tokenVec[f.left], &f.s.tokenVec[f.left+1], &f.s.tokenVec[f.left+2]
-	if act := f.foldThreeTokensBinary(a, b, c); act != foldNoMatch {
-		return act
+	switch a.category {
+	case sqliTokenTypeNumber, sqliTokenTypeBareWord, sqliTokenTypeVariable, sqliTokenTypeString:
+		return f.foldThreeTokensAfterValue(a, b, c) // 1, 4, 5, 6, 7, 12
+	case sqliTokenTypeOperator, sqliTokenTypeLogicOperator:
+		return f.foldThreeTokensAfterOperator(a, b, c) // 2, 3
+	case sqliTokenTypeExpression, sqliTokenTypeGroup, sqliTokenTypeKeyword:
+		return f.foldThreeTokensAfterExpression(a, b, c) // 8, 9, 13
+	case sqliTokenTypeComma:
+		return f.foldThreeTokensAfterComma(a, b, c) // 8, 10, 11
+	case sqliTokenTypeFunction:
+		return f.foldUserFunction(a, b, c) // 14
 	}
-	return f.foldThreeTokensUnary(a, b, c)
+	return foldNoMatch
 }
 
-// foldThreeTokensBinary runs the first seven three-token rules.
-func (f *sqliFolder) foldThreeTokensBinary(a, b, c *sqliToken) foldAction {
+// foldThreeTokensAfterValue runs three-token rules 1, 4, 5, 6, 7 and 12.
+func (f *sqliFolder) foldThreeTokensAfterValue(a, b, c *sqliToken) foldAction {
 	if act := f.foldNumberOperatorNumber(a, b, c); act != foldNoMatch {
-		return act
-	}
-	if act := f.foldOperatorXOperator(a, b, c); act != foldNoMatch {
-		return act
-	}
-	if act := f.foldLogicXLogic(a, c); act != foldNoMatch {
 		return act
 	}
 	if act := f.foldVariableOperatorValue(a, b, c); act != foldNoMatch {
@@ -609,30 +646,40 @@ func (f *sqliFolder) foldThreeTokensBinary(a, b, c *sqliToken) foldAction {
 	if act := f.foldDoubleColonCast(a, b, c); act != foldNoMatch {
 		return act
 	}
-	return f.foldValueCommaValue(a, b, c)
+	if act := f.foldValueCommaValue(a, b, c); act != foldNoMatch {
+		return act
+	}
+	return f.foldBareWordDotBareWord(a, b, c)
 }
 
-// foldThreeTokensUnary runs the last seven three-token rules.
-func (f *sqliFolder) foldThreeTokensUnary(a, b, c *sqliToken) foldAction {
+// foldThreeTokensAfterOperator runs three-token rules 2 and 3.
+func (f *sqliFolder) foldThreeTokensAfterOperator(a, b, c *sqliToken) foldAction {
+	if act := f.foldOperatorXOperator(a, b, c); act != foldNoMatch {
+		return act
+	}
+	return f.foldLogicXLogic(a, c)
+}
+
+// foldThreeTokensAfterExpression runs three-token rules 8, 9 and 13.
+func (f *sqliFolder) foldThreeTokensAfterExpression(a, b, c *sqliToken) foldAction {
 	if act := f.foldUnaryBeforeLeftParen(a, b, c); act != foldNoMatch {
 		return act
 	}
 	if act := f.foldUnaryBeforeOperand(a, b, c); act != foldNoMatch {
 		return act
 	}
+	return f.foldExpressionDotBareWord(a, b, c)
+}
+
+// foldThreeTokensAfterComma runs three-token rules 8, 10 and 11.
+func (f *sqliFolder) foldThreeTokensAfterComma(a, b, c *sqliToken) foldAction {
+	if act := f.foldUnaryBeforeLeftParen(a, b, c); act != foldNoMatch {
+		return act
+	}
 	if act := f.foldCommaUnaryOperand(a, b, c); act != foldNoMatch {
 		return act
 	}
-	if act := f.foldCommaUnaryFunction(a, b, c); act != foldNoMatch {
-		return act
-	}
-	if act := f.foldBareWordDotBareWord(a, b, c); act != foldNoMatch {
-		return act
-	}
-	if act := f.foldExpressionDotBareWord(a, b, c); act != foldNoMatch {
-		return act
-	}
-	return f.foldUserFunction(a, b, c)
+	return f.foldCommaUnaryFunction(a, b, c)
 }
 
 // isWordOrNumber reports whether c is a bareword or a number.
