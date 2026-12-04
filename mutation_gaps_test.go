@@ -101,6 +101,51 @@ func TestFoldEdges(t *testing.T) {
 	}
 }
 
+// TestFoldTokenEdges pins the folded tokens (as printToken lines) of inputs
+// that reach fold branches no fixture distinguishes. Most were found by
+// differential fuzzing against mutants of fold. They cover the four 5-token
+// special cases with one category changed, the 6th-token lookahead and the
+// stop when input ends mid-pair, a '(' unary fold at the start, IF after ';'
+// in every letter case, SQL types before operands, '::' casts after a
+// bareword or an operator, and COLLATE.
+func TestFoldTokenEdges(t *testing.T) {
+	tests := []struct{ input, want string }{
+		{"0)!(A", "1 0; ) ); o !; ( (; n A"},
+		{"A)!(A", "n A"},
+		{"A)0(A", "n A; ) ); 1 0; ( (; n A"},
+		{"A)!0A", "n A; ) ); o !; 1 0; n A"},
+		{"A)!(0", "n A; ) ); o !; ( (; 1 0"},
+		{"A)+(IN \\", "n A; \\ \\"},
+		{"A)+(IN (", "n A; ) ); o +; ( (; o IN"},
+		{"0!;;!;;}", "1 0; o !; ; ;"},
+		{",!0(!", "( ("},
+		{"1;if 1", "1 1; ; ;; T if; 1 1"},
+		{"1;IF 1", "1 1; ; ;; T IF; 1 1"},
+		{"1;If 1", "1 1; ; ;; T If; 1 1"},
+		{"1;iF 1", "1 1; ; ;; T iF; 1 1"},
+		{"COLLATE _ A", "A COLLATE; n A"},
+		{"1BinArY BinArY", "1 1; t BinArY"},
+		{"1BinArY(", "1 1; ( ("},
+		{"00ChArACter vAr", "1 00; f vAr"},
+		{"0USER(", "1 0; f USER; ( ("},
+		{"A::moneY", "n A"},
+		{"#::moneY", "o #; o ::"},
+	}
+	const flags = sqliFlagQuoteNone | sqliFlagSQLAnsi
+	for _, tt := range tests {
+		s := new(sqliState)
+		sqliInit(s, tt.input, flags)
+		fp := s.sqliFingerprint(flags)
+		got := make([]string, 0, len(fp))
+		for i := range len(fp) {
+			got = append(got, printToken(&s.tokenVec[i]))
+		}
+		if g := strings.Join(got, "; "); g != tt.want {
+			t.Errorf("folded tokens of %q = %q, want %q", tt.input, g, tt.want)
+		}
+	}
+}
+
 // TestNotWhitelistNumberSpaceComment pins the "1c" whitelist exception: a
 // number followed by a space (byte 32) and a dash comment is SQLi.
 func TestNotWhitelistNumberSpaceComment(t *testing.T) {
