@@ -51,7 +51,13 @@ func TestTokenizeEdges(t *testing.T) {
 		// parseNumber: Oracle d/f suffix is kept at end of input, before
 		// whitespace, ';' or 'u'/'U', and otherwise left for the next token.
 		{"oracle suffix at end", "1F", "1 1F"},
+		{"oracle suffix D", "1.5D ", "1 1.5D"},
 		{"oracle suffix before space", "1f ", "1 1f"},
+		{"oracle suffix before tab", "1f\tx", "1 1f\nn x"},
+		{"oracle suffix before newline", "1d\nx", "1 1d\nn x"},
+		{"oracle suffix before CR", "1F\rx", "1 1F\nn x"},
+		{"oracle suffix before FF", "1D\fx", "1 1D\nn x"},
+		{"oracle suffix before NUL", "1f\x00x", "1 1f\nn x"},
 		{"oracle suffix before vtab", "1f\v", "1 1f"},
 		{"oracle suffix before nbsp", "1f\xa0", "1 1f"},
 		{"oracle suffix before semicolon", "1.5d;", "1 1.5d\n; ;"},
