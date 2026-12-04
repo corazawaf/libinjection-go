@@ -119,6 +119,66 @@ func TestNotWhitelistNumberSpaceComment(t *testing.T) {
 	}
 }
 
+// TestNotWhitelistNumberSlashStar pins the "1c" check that a '/' followed by
+// '*' right after the number is SQLi. Through IsSQLi a number followed by
+// "/*" always tokenizes to a '/' comment, which returns earlier, so the
+// state is built directly with a '-' comment.
+func TestNotWhitelistNumberSlashStar(t *testing.T) {
+	tests := []struct {
+		input string
+		want  bool
+	}{
+		{"1/*", true},
+		{"1/x", false},
+		{"1*/", false},
+	}
+	for _, tt := range tests {
+		s := new(sqliState)
+		sqliInit(s, tt.input, sqliFlagQuoteNone|sqliFlagSQLAnsi)
+		s.fingerprint = string([]byte{sqliTokenTypeNumber, sqliTokenTypeComment})
+		s.statsTokens = 2
+		s.tokenVec[0].category = sqliTokenTypeNumber
+		s.tokenVec[0].len = 1
+		s.tokenVec[1].category = sqliTokenTypeComment
+		s.tokenVec[1].val = "-"
+		s.tokenVec[1].len = 1
+		if got := s.notWhitelist(); got != tt.want {
+			t.Errorf("notWhitelist() on %q = %v, want %v", tt.input, got, tt.want)
+		}
+	}
+}
+
+// TestNotWhitelistThreeTokenKeyword pins the three-token keyword check: a
+// keyword in the middle is safe unless it is at least five bytes long and
+// starts with "INTO" (case-insensitively). The keyword values are set
+// directly, since no keyword in the table sits on the length boundary.
+func TestNotWhitelistThreeTokenKeyword(t *testing.T) {
+	tests := []struct {
+		keyword string
+		want    bool
+	}{
+		{"INTO", false},
+		{"into", false},
+		{"INTOX", true},
+		{"intox", true},
+		{"INTO OUTFILE", true},
+		{"ONTO OUTFILE", false},
+		{"UNION", false},
+	}
+	for _, tt := range tests {
+		s := new(sqliState)
+		sqliInit(s, "x", sqliFlagQuoteNone|sqliFlagSQLAnsi)
+		s.fingerprint = string([]byte{sqliTokenTypeBareWord, sqliTokenTypeKeyword, sqliTokenTypeBareWord})
+		s.statsTokens = 3
+		s.tokenVec[1].category = sqliTokenTypeKeyword
+		s.tokenVec[1].val = tt.keyword
+		s.tokenVec[1].len = len(tt.keyword)
+		if got := s.notWhitelist(); got != tt.want {
+			t.Errorf("notWhitelist() with keyword %q = %v, want %v", tt.keyword, got, tt.want)
+		}
+	}
+}
+
 // mergeableA and mergeableB are the token categories merge accepts as the
 // first and second word of a phrase.
 const (
