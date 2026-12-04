@@ -157,48 +157,34 @@ func decodeNamedRef(s string) (int, int) {
 // htmlDecodeByteAt decodes; above it, the reference is left undecoded.
 const maxNumericRef = 0x1000FF
 
-// digitValue returns the value of ch as a digit in base 10 or 16, or -1 if
-// ch is not a digit in that base.
-func digitValue(ch byte, base int) int {
-	if base == 16 {
-		if d := gsHexDecodeMap[ch]; d != 256 {
-			return d
-		}
-		return -1
-	}
-	if ch >= '0' && ch <= '9' {
-		return int(ch - '0')
-	}
-	return -1
-}
-
 // decodeNumericRef decodes a numeric character reference whose digits, in
 // base 10 or 16, start at s[start] (after "&#" or "&#x"). It returns the value
 // and the number of bytes consumed, including a terminating ';' if present.
-// If s[start] is missing or not a digit, or the value exceeds maxNumericRef,
-// it returns a literal '&' consuming 1 byte.
+// If there is no digit at s[start], or the value exceeds maxNumericRef, it
+// returns a literal '&' consuming 1 byte.
+//
+// gsHexDecodeMap maps '0'-'9' to 0-9, 'a'-'f' and 'A'-'F' to 10-15 and every
+// other byte to 256, so a byte is a digit in base exactly when its entry is
+// below base.
 func decodeNumericRef(s string, start, base int) (int, int) {
-	if start >= len(s) {
-		return '&', 1
-	}
-	val := digitValue(s[start], base)
-	if val < 0 {
-		// degenerate case '&#[?]'
-		return '&', 1
-	}
-	i := start + 1
+	val := 0
+	i := start
 	for ; i < len(s); i++ {
-		if s[i] == ';' {
-			return val, i + 1
-		}
-		d := digitValue(s[i], base)
-		if d < 0 {
-			return val, i
+		d := gsHexDecodeMap[s[i]]
+		if d >= base {
+			break
 		}
 		val = val*base + d
 		if val > maxNumericRef {
 			return '&', 1
 		}
+	}
+	switch {
+	case i == start:
+		// degenerate case '&#[?]'
+		return '&', 1
+	case i < len(s) && s[i] == ';':
+		return val, i + 1
 	}
 	return val, i
 }
