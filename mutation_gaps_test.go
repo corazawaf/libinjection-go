@@ -173,6 +173,44 @@ func checkMerge(t *testing.T, head, last string, want byte) {
 	}
 }
 
+// TestMergeableCategories checks the category predicates merge uses against
+// every byte, including UNION as the second word, which no phrase in
+// sqlKeywords exercises.
+func TestMergeableCategories(t *testing.T) {
+	for c := 0; c < 256; c++ {
+		b := byte(c)
+		if got, want := isMergeableFirst(b), strings.IndexByte(mergeableA, b) >= 0; got != want {
+			t.Errorf("isMergeableFirst(%q) = %v, want %v", b, got, want)
+		}
+		if got, want := isMergeableSecond(b), strings.IndexByte(mergeableB, b) >= 0; got != want {
+			t.Errorf("isMergeableSecond(%q) = %v, want %v", b, got, want)
+		}
+	}
+}
+
+// TestCanMergeLengthLimit checks the merged-length bound at the limit, which
+// no phrase in sqlKeywords is long enough to reach.
+func TestCanMergeLengthLimit(t *testing.T) {
+	tests := []struct {
+		lenA, lenB int
+		want       bool
+	}{
+		{1, 1, true},
+		{15, tokenSize - 16, true}, // 15 + 16 + 1 == tokenSize
+		{15, tokenSize - 15, false},
+		{tokenSize - 2, 1, true},
+		{tokenSize - 1, 1, false},
+	}
+	for _, tt := range tests {
+		var a, b sqliToken
+		a.assign(sqliTokenTypeKeyword, 0, tt.lenA, strings.Repeat("A", tt.lenA))
+		b.assign(sqliTokenTypeUnion, 0, tt.lenB, strings.Repeat("B", tt.lenB))
+		if got := canMerge(&a, &b); got != tt.want {
+			t.Errorf("canMerge(len %d, len %d) = %v, want %v", tt.lenA, tt.lenB, got, tt.want)
+		}
+	}
+}
+
 func TestToUpperCmpLetterBounds(t *testing.T) {
 	tests := []struct {
 		expected, s string
