@@ -284,46 +284,18 @@ func parseVar(s *sqliState) int {
 	return pos + length
 }
 
-//nolint:gocyclo // complexity 36, reduction tracked in #126
+// parseNumber tokenizes a numeric literal: hex (0x...) and binary (0b...)
+// numbers, decimals and floats with an optional exponent and Oracle d/f
+// suffix, or a lone '.'.
 func parseNumber(s *sqliState) int {
-	var (
-		digits  string
-		haveE   int
-		haveExp int
-	)
-
-	// s.input[s.pos] == '0' has 1/10 chance of being true,
-	// while s.pos+1 < s.length is almost always true
-	if s.input[s.pos] == '0' && s.pos+1 < s.length {
-		if s.input[s.pos+1] == 'X' || s.input[s.pos+1] == 'x' {
-			digits = "0123456789ABCDEFabcdef"
-		} else if s.input[s.pos+1] == 'B' || s.input[s.pos+1] == 'b' {
-			digits = "01"
-		}
-
-		if digits != "" {
-			length := strLenSpn(s.input[s.pos+2:], s.length-s.pos-2, digits)
-			if length == 0 {
-				s.current.assign(sqliTokenTypeBareWord, s.pos, 2, s.input[s.pos:])
-				return s.pos + 2
-			}
-			s.current.assign(sqliTokenTypeNumber, s.pos, 2+length, s.input[s.pos:])
-			return s.pos + 2 + length
-		}
+	if pos, ok := parseRadixNumber(s); ok {
+		return pos
 	}
 
-	pos := s.pos
 	start := s.pos
-	for pos < s.length && s.input[pos]-'0' <= 9 {
-		pos++
-	}
-
+	pos := skipDigits(s, start)
 	if pos < s.length && s.input[pos] == '.' {
-		pos++
-		for pos < s.length && s.input[pos]-'0' <= 9 {
-			pos++
-		}
-
+		pos = skipDigits(s, pos+1)
 		if pos-start == 1 {
 			// only one character read so far
 			s.current.assign(sqliTokenTypeDot, start, 1, ".")
@@ -331,40 +303,8 @@ func parseNumber(s *sqliState) int {
 		}
 	}
 
-	if pos < s.length {
-		if s.input[pos] == 'E' || s.input[pos] == 'e' {
-			haveE = 1
-			pos++
-
-			if pos < s.length && (s.input[pos] == '+' || s.input[pos] == '-') {
-				pos++
-			}
-
-			for pos < s.length && s.input[pos]-'0' <= 9 {
-				haveExp = 1
-				pos++
-			}
-		}
-	}
-
-	// oracle's ending float or double suffix
-	// http://docs.oracle.com/cd/B19306_01/server.102/b14200/sql_elements003.htm#i139891
-	if pos < s.length && (s.input[pos] == 'd' || s.input[pos] == 'D' || s.input[pos] == 'f' || s.input[pos] == 'F') {
-		switch {
-		case pos+1 == s.length:
-			// line ends evaluate "... 1.2f$" as '1.2f'
-			pos++
-		case isByteWhite(s.input[pos+1]) || s.input[pos+1] == ';':
-			// easy case, evaluate "... 1.2f ..." as '1.2f'
-			pos++
-		case s.input[pos+1] == 'u' || s.input[pos+1] == 'U':
-			// a bit of a hack but makes '1fUNION' parse as '1f UNION'
-			pos++
-		default:
-			// it's like "123FROM"
-			// parse as "123" only
-		}
-	}
+	pos, haveE, haveExp := skipExponent(s, pos)
+	pos = skipOracleFloatSuffix(s, pos)
 
 	// very special form of
 	// "1234.e" "10.10E" ".E" "1e+"
@@ -375,13 +315,108 @@ func parseNumber(s *sqliState) int {
 	// So, if a payload such as "1' or 1.e(1)" bypasses SQLi detection, which is really
 	// risky, we should detect such SQLi injection to prevent WAF bypass.
 	//
-	// The fix: don't assign any token when haveE == 1 && haveExp == 0,
+	// The fix: don't assign any token when haveE && !haveExp,
 	// effectively ignoring it like MySQL does.
-	if !(haveE == 1 && haveExp == 0) {
+	if !haveE || haveExp {
 		s.current.assign(sqliTokenTypeNumber, start, pos-start, s.input[start:])
 	}
 
 	return pos
+}
+
+// parseRadixNumber tokenizes a hex (0x...) or binary (0b...) number at
+// s.pos. It reports false, consuming nothing, when s.pos does not start such
+// a prefix. A prefix with no digits of its base is a bare word.
+func parseRadixNumber(s *sqliState) (int, bool) {
+	// s.input[s.pos] == '0' has 1/10 chance of being true,
+	// while s.pos+1 < s.length is almost always true
+	if s.input[s.pos] != '0' || s.pos+1 >= s.length {
+		return 0, false
+	}
+
+	digits := radixDigits(s.input[s.pos+1])
+	if digits == "" {
+		return 0, false
+	}
+
+	length := strLenSpn(s.input[s.pos+2:], s.length-s.pos-2, digits)
+	if length == 0 {
+		s.current.assign(sqliTokenTypeBareWord, s.pos, 2, s.input[s.pos:])
+		return s.pos + 2, true
+	}
+	s.current.assign(sqliTokenTypeNumber, s.pos, 2+length, s.input[s.pos:])
+	return s.pos + 2 + length, true
+}
+
+// radixDigits returns the digits allowed after a '0' followed by ch, or ""
+// if ch is not a hex or binary prefix.
+func radixDigits(ch byte) string {
+	switch ch {
+	case 'X', 'x':
+		return "0123456789ABCDEFabcdef"
+	case 'B', 'b':
+		return "01"
+	default:
+		return ""
+	}
+}
+
+// skipDigits returns the position of the first non-digit at or after pos.
+func skipDigits(s *sqliState, pos int) int {
+	for pos < s.length && s.input[pos]-'0' <= 9 {
+		pos++
+	}
+	return pos
+}
+
+// skipExponent skips an exponent ('e' or 'E', then an optional sign and
+// digits) at pos. haveE reports whether an exponent marker was found and
+// haveExp whether at least one digit followed it.
+func skipExponent(s *sqliState, pos int) (end int, haveE, haveExp bool) {
+	if pos >= s.length || (s.input[pos] != 'E' && s.input[pos] != 'e') {
+		return pos, false, false
+	}
+	pos++
+
+	if pos < s.length && (s.input[pos] == '+' || s.input[pos] == '-') {
+		pos++
+	}
+
+	end = skipDigits(s, pos)
+	return end, true, end > pos
+}
+
+// skipOracleFloatSuffix skips Oracle's ending float or double suffix ('d' or
+// 'f', either case) at pos when it ends the number.
+// http://docs.oracle.com/cd/B19306_01/server.102/b14200/sql_elements003.htm#i139891
+func skipOracleFloatSuffix(s *sqliState, pos int) int {
+	if pos >= s.length || !isOracleFloatSuffix(s.input[pos]) {
+		return pos
+	}
+	// line ends evaluate "... 1.2f$" as '1.2f'
+	if pos+1 == s.length || endsOracleFloatSuffix(s.input[pos+1]) {
+		return pos + 1
+	}
+	// it's like "123FROM"
+	// parse as "123" only
+	return pos
+}
+
+func isOracleFloatSuffix(ch byte) bool {
+	switch ch {
+	case 'd', 'D', 'f', 'F':
+		return true
+	default:
+		return false
+	}
+}
+
+// endsOracleFloatSuffix reports whether ch, following a 'd' or 'f' after a
+// number, makes that letter a float suffix.
+func endsOracleFloatSuffix(ch byte) bool {
+	// easy case, evaluate "... 1.2f ..." as '1.2f';
+	// 'u' is a bit of a hack but makes '1fUNION' parse as '1f UNION'
+	return isByteWhite(ch) || ch == ';' || ch == 'u' || ch == 'U'
 }
 
 // MySQL back ticks are a cross between string and a bare word.
