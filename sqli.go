@@ -150,8 +150,9 @@ func (s *sqliState) merge(tokenA, tokenB *sqliToken) bool {
 }
 
 // canMerge reports whether tokenA and tokenB have categories that may form a
-// compound phrase and whether the phrase, with a space in the middle, fits in
-// a token (leaving room for the ending null).
+// compound phrase and whether the phrase, with a space in the middle, is at
+// most tokenSize bytes long. (C libinjection rejects a phrase of exactly
+// LIBINJECTION_SQLI_TOKEN_SIZE bytes; no phrase in sqlKeywords is that long.)
 func canMerge(tokenA, tokenB *sqliToken) bool {
 	return isMergeableFirst(tokenA.category) &&
 		isMergeableSecond(tokenB.category) &&

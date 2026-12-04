@@ -189,7 +189,9 @@ func TestMergeableCategories(t *testing.T) {
 }
 
 // TestCanMergeLengthLimit checks the merged-length bound at the limit, which
-// no phrase in sqlKeywords is long enough to reach.
+// no phrase in sqlKeywords is long enough to reach. It pins the current Go
+// behavior (a phrase of exactly tokenSize bytes is allowed), which is one byte
+// looser than C libinjection; changing that is a behavior change, not a refactor.
 func TestCanMergeLengthLimit(t *testing.T) {
 	tests := []struct {
 		lenA, lenB int
