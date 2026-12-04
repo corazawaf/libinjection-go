@@ -705,7 +705,9 @@ func (s *sqliState) blacklist() bool {
 //
 // return TRUE if SQLi, false otherwise
 //
-//nolint:gocyclo // complexity 34, reduction tracked in #127
+// It mirrors libinjection_sqli_not_whitelist in upstream C libinjection. The
+// per-length cases of its switch live in notWhitelistTwo and
+// notWhitelistThree, which keep the upstream checks in upstream order.
 func (s *sqliState) notWhitelist() bool {
 	// We assume we got a SQLi match
 	// This next part just helps reduce false positives
@@ -724,115 +726,159 @@ func (s *sqliState) notWhitelist() bool {
 
 	switch length {
 	case 2:
-		// case 2 are "very small SQLi" which make them
-		// hard to tell from normal input...
-		if s.fingerprint[1] == sqliTokenTypeUnion {
-			//  not sure why but 1U comes up in SQLi attack
-			//  likely part of parameter splitting/etc.
-			//  lots of reasons why "1 union" might be normal
-			//  input, so beep only if other SQLi things are present
-			//
-			//  it really is a number and 'union'
-			//  otherwise it has folding or comments
-			return s.statsTokens != 2
-		}
-
-		// if 'comment' is '#' ignore.. too many FP
-		if s.tokenVec[1].val[0] == '#' {
-			return false
-		}
-
-		// for fingerprint like 'nc', only comments of /x are treated
-		// as SQL... ending comments of "--" and "#" are not SQLi
-		if s.tokenVec[0].category == sqliTokenTypeBareWord &&
-			s.tokenVec[1].category == sqliTokenTypeComment &&
-			s.tokenVec[1].val[0] != '/' {
-			return false
-		}
-
-		// if '1c' ends with '/x' then it's SQLi
-		if s.tokenVec[0].category == sqliTokenTypeNumber &&
-			s.tokenVec[1].category == sqliTokenTypeComment &&
-			s.tokenVec[1].val[0] == '/' {
-			return true
-		}
-
-		// there are some odd base64-looking query string values
-		// 1234-ABCDEFEhfhihwuefi--
-		// which evaluate to "1c"... these are not SQLi
-		// but 1234-- probably is.
-		// Make sure the "1" in "1c" is actually a true decimal number
-		//
-		// Need to check -original- string since the folding step
-		// may have merged tokens, e.g. "1+FOO" is folded into "1"
-		//
-		// Note: evasion: 1*1--
-		if s.tokenVec[0].category == sqliTokenTypeNumber &&
-			s.tokenVec[1].category == sqliTokenTypeComment {
-			if s.statsTokens > 2 {
-				// we have some folding going on, highly likely SQLi
-				return true
-			}
-
-			// we check that next character after the number is either whitespace,
-			// or '/' or a '-' ==> SQLi
-			ch := s.input[s.tokenVec[0].len]
-			if ch <= 32 {
-				// next char was whitespace,e.g. "1234 --"
-				// this isn't exactly correct. ideally we should skip over all whitespace
-				// but this seems to be ok for now
-				return true
-			}
-			if ch == '/' && s.input[s.tokenVec[0].len+1] == '*' {
-				return true
-			}
-			if ch == '-' && s.input[s.tokenVec[0].len+1] == '-' {
-				return true
-			}
-
-			return false
-		}
-
-		// detect obvious SQLi scans.. many people put '--' in plain text
-		// so only detect if input ends with '--', e.g. 1-- but not 1-- foo
-		if s.tokenVec[1].len > 2 && s.tokenVec[1].val[0] == '-' {
-			return false
-		}
-
+		return s.notWhitelistTwo()
 	case 3:
-		// ...foo' + 'bar...
-		// no opening quote, no closing quote
-		// and each string has data
-		// sos || s&s are string and operator || logic operator and string
-		switch s.fingerprint {
-		case "sos", "s&s":
-			if s.tokenVec[0].strOpen == byteNull &&
-				s.tokenVec[2].strClose == byteNull &&
-				s.tokenVec[0].strClose == s.tokenVec[2].strOpen {
-				// if ...foo" + "bar ...
-				return true
-			}
-
-			if s.statsTokens == 3 {
-				return false
-			}
-
-			return false
-		case "s&n", "n&1", "1&1", "1&v", "1&s":
-			// 'sexy and 17' not SQLi
-			// 'sexy and 17<18' SQLi
-			if s.statsTokens == 3 {
-				return false
-			}
-		}
-		if s.tokenVec[1].category == sqliTokenTypeKeyword && (s.tokenVec[1].len < 5 || !toUpperCmp("INTO", s.tokenVec[1].val[:4])) {
-			// if it's not "INTO OUTFILE", or "INTO DUMPFILE" (MySQL)
-			// then treat as safe
-			return false
-		}
+		return s.notWhitelistThree()
 	}
 
 	return true
+}
+
+// notWhitelistTwo is the "case 2" arm of notWhitelist: a two-token
+// fingerprint. Case 2 are "very small SQLi" which make them hard to tell from
+// normal input...
+//
+// return TRUE if SQLi, false otherwise
+func (s *sqliState) notWhitelistTwo() bool {
+	if s.fingerprint[1] == sqliTokenTypeUnion {
+		//  not sure why but 1U comes up in SQLi attack
+		//  likely part of parameter splitting/etc.
+		//  lots of reasons why "1 union" might be normal
+		//  input, so beep only if other SQLi things are present
+		//
+		//  it really is a number and 'union'
+		//  otherwise it has folding or comments
+		return s.statsTokens != 2
+	}
+
+	// if 'comment' is '#' ignore.. too many FP
+	if s.tokenVec[1].val[0] == '#' {
+		return false
+	}
+
+	// for fingerprint like 'nc', only comments of /x are treated
+	// as SQL... ending comments of "--" and "#" are not SQLi
+	if s.tokenVec[0].category == sqliTokenTypeBareWord &&
+		s.tokenVec[1].category == sqliTokenTypeComment &&
+		s.tokenVec[1].val[0] != '/' {
+		return false
+	}
+
+	return s.notWhitelistTwoComment()
+}
+
+// notWhitelistTwoComment continues notWhitelistTwo once the UNION, '#' and
+// bareword checks have not decided: the "1c" checks and the trailing dash
+// comment check, in upstream order.
+//
+// return TRUE if SQLi, false otherwise
+func (s *sqliState) notWhitelistTwoComment() bool {
+	// if '1c' ends with '/x' then it's SQLi
+	if s.tokenVec[0].category == sqliTokenTypeNumber &&
+		s.tokenVec[1].category == sqliTokenTypeComment &&
+		s.tokenVec[1].val[0] == '/' {
+		return true
+	}
+
+	// there are some odd base64-looking query string values
+	// 1234-ABCDEFEhfhihwuefi--
+	// which evaluate to "1c"... these are not SQLi
+	// but 1234-- probably is.
+	// Make sure the "1" in "1c" is actually a true decimal number
+	//
+	// Need to check -original- string since the folding step
+	// may have merged tokens, e.g. "1+FOO" is folded into "1"
+	//
+	// Note: evasion: 1*1--
+	if s.tokenVec[0].category == sqliTokenTypeNumber &&
+		s.tokenVec[1].category == sqliTokenTypeComment {
+		return s.notWhitelistNumberComment()
+	}
+
+	// detect obvious SQLi scans.. many people put '--' in plain text
+	// so only detect if input ends with '--', e.g. 1-- but not 1-- foo
+	if s.tokenVec[1].len > 2 && s.tokenVec[1].val[0] == '-' {
+		return false
+	}
+
+	return true
+}
+
+// notWhitelistNumberComment decides a "1c" fingerprint (a number followed by
+// a comment) that does not end with a '/x' comment.
+//
+// return TRUE if SQLi, false otherwise
+func (s *sqliState) notWhitelistNumberComment() bool {
+	if s.statsTokens > 2 {
+		// we have some folding going on, highly likely SQLi
+		return true
+	}
+
+	// we check that next character after the number is either whitespace,
+	// or '/' or a '-' ==> SQLi
+	ch := s.input[s.tokenVec[0].len]
+	if ch <= 32 {
+		// next char was whitespace,e.g. "1234 --"
+		// this isn't exactly correct. ideally we should skip over all whitespace
+		// but this seems to be ok for now
+		return true
+	}
+	if ch == '/' && s.input[s.tokenVec[0].len+1] == '*' {
+		return true
+	}
+	if ch == '-' && s.input[s.tokenVec[0].len+1] == '-' {
+		return true
+	}
+
+	return false
+}
+
+// notWhitelistThree is the "case 3" arm of notWhitelist: a three-token
+// fingerprint.
+//
+// return TRUE if SQLi, false otherwise
+func (s *sqliState) notWhitelistThree() bool {
+	// ...foo' + 'bar...
+	// no opening quote, no closing quote
+	// and each string has data
+	// sos || s&s are string and operator || logic operator and string
+	switch s.fingerprint {
+	case "sos", "s&s":
+		return s.notWhitelistStringOpString()
+	case "s&n", "n&1", "1&1", "1&v", "1&s":
+		// 'sexy and 17' not SQLi
+		// 'sexy and 17<18' SQLi
+		if s.statsTokens == 3 {
+			return false
+		}
+	}
+	if s.tokenVec[1].category == sqliTokenTypeKeyword && (s.tokenVec[1].len < 5 || !toUpperCmp("INTO", s.tokenVec[1].val[:4])) {
+		// if it's not "INTO OUTFILE", or "INTO DUMPFILE" (MySQL)
+		// then treat as safe
+		return false
+	}
+
+	return true
+}
+
+// notWhitelistStringOpString decides the "sos" and "s&s" fingerprints: a
+// string, an operator or logic operator, and a string.
+//
+// return TRUE if SQLi, false otherwise
+func (s *sqliState) notWhitelistStringOpString() bool {
+	if s.tokenVec[0].strOpen == byteNull &&
+		s.tokenVec[2].strClose == byteNull &&
+		s.tokenVec[0].strClose == s.tokenVec[2].strOpen {
+		// if ...foo" + "bar ...
+		return true
+	}
+
+	// Upstream keeps this check separate although both arms are not SQLi.
+	if s.statsTokens == 3 {
+		return false
+	}
+
+	return false
 }
 
 func (s *sqliState) checkFingerprint() bool {
