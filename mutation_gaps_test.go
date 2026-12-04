@@ -130,18 +130,11 @@ func TestNotWhitelistNumberSlashStar(t *testing.T) {
 	}{
 		{"1/*", true},
 		{"1/x", false},
-		{"1*/", false},
+		{"1x*", false},
+		{"1-*", false},
 	}
 	for _, tt := range tests {
-		s := new(sqliState)
-		sqliInit(s, tt.input, sqliFlagQuoteNone|sqliFlagSQLAnsi)
-		s.fingerprint = string([]byte{sqliTokenTypeNumber, sqliTokenTypeComment})
-		s.statsTokens = 2
-		s.tokenVec[0].category = sqliTokenTypeNumber
-		s.tokenVec[0].len = 1
-		s.tokenVec[1].category = sqliTokenTypeComment
-		s.tokenVec[1].val = "-"
-		s.tokenVec[1].len = 1
+		s := numberDashCommentState(tt.input)
 		if got := s.notWhitelist(); got != tt.want {
 			t.Errorf("notWhitelist() on %q = %v, want %v", tt.input, got, tt.want)
 		}
