@@ -61,6 +61,25 @@ func funcName(f any) string {
 	return name[strings.LastIndexByte(name, '.')+1:]
 }
 
+// TestByteParserRanges checks the documented shape of byteParserRanges:
+// ascending, non-overlapping and covering 0x00-0xFF with no gaps, so no byte
+// is left nil or assigned twice with the last range silently winning.
+func TestByteParserRanges(t *testing.T) {
+	next := 0
+	for _, r := range byteParserRanges {
+		if int(r.lo) != next || r.hi < r.lo {
+			t.Fatalf("range [0x%02X, 0x%02X] does not start at 0x%02X or is empty", r.lo, r.hi, next)
+		}
+		if r.parse == nil {
+			t.Fatalf("range [0x%02X, 0x%02X] has a nil parser", r.lo, r.hi)
+		}
+		next = int(r.hi) + 1
+	}
+	if next != 256 {
+		t.Fatalf("ranges end at 0x%02X, want 0xFF", next-1)
+	}
+}
+
 func TestByteParsersTable(t *testing.T) {
 	if len(byteParsers) != 256 {
 		t.Fatalf("byteParsers has %d entries, want 256", len(byteParsers))
