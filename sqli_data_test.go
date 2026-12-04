@@ -67,8 +67,11 @@ func funcName(f any) string {
 func TestByteParserRanges(t *testing.T) {
 	next := 0
 	for _, r := range byteParserRanges {
-		if int(r.lo) != next || r.hi < r.lo {
-			t.Fatalf("range [0x%02X, 0x%02X] does not start at 0x%02X or is empty", r.lo, r.hi, next)
+		if int(r.lo) != next {
+			t.Fatalf("range [0x%02X, 0x%02X] starts at 0x%02X, want 0x%02X (gap or overlap)", r.lo, r.hi, r.lo, next)
+		}
+		if r.hi < r.lo {
+			t.Fatalf("range [0x%02X, 0x%02X] is empty (hi < lo)", r.lo, r.hi)
 		}
 		if r.parse == nil {
 			t.Fatalf("range [0x%02X, 0x%02X] has a nil parser", r.lo, r.hi)
@@ -76,7 +79,7 @@ func TestByteParserRanges(t *testing.T) {
 		next = int(r.hi) + 1
 	}
 	if next != 256 {
-		t.Fatalf("ranges end at 0x%02X, want 0xFF", next-1)
+		t.Fatalf("ranges cover bytes below 0x%02X only, want all of 0x00-0xFF", next)
 	}
 }
 
