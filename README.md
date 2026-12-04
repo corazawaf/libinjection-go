@@ -62,9 +62,10 @@ go test -run '^$' -fuzz '^FuzzIsXSS$' -fuzztime 60s .
 ```
 
 CI (`.github/workflows/fuzz.yml`) runs each target for 60s on every push and
-pull request. Failure messages identify the input only by length and SHA-256;
-the input itself is in `testdata/fuzz/<target>/` (git-ignored). Set
-`LIBINJECTION_FUZZ_VERBOSE=1` to print it. **A fuzz finding may be a detection
+pull request. Failure messages identify the input only by length and SHA-256.
+In `-fuzz` mode a new failing input is saved in `testdata/fuzz/<target>/`
+(git-ignored); a failing seed is saved nowhere. Set
+`LIBINJECTION_FUZZ_VERBOSE=1` to print the input. **A fuzz finding may be a detection
 bypass: report it privately through a GitHub security advisory, never in a
 public issue, PR or committed corpus file.**
 
@@ -73,7 +74,7 @@ public issue, PR or committed corpus file.**
 A refactor that claims "no behavior change" must show the refactored code
 returns exactly what the code before it did. `scripts/differential.sh` copies
 the package's non-test Go files at a base commit into `internal/baseline`
-(git-ignored, removed after the run), then runs the build-tagged targets in
+(git-ignored except a placeholder `doc.go`, removed after the run), then runs the build-tagged targets in
 `differential_test.go`, which feed each input to both and fail on any
 difference in:
 
@@ -97,12 +98,19 @@ scripts/differential.sh origin/main 5m
 `BASE_REF` (first argument) defaults to `git merge-base HEAD origin/main`;
 `FUZZTIME` (second) defaults to `60s` and accepts any `-fuzztime` value. The
 script exits non-zero on the first divergence. To reproduce one, rerun the same
-command: the failing input was saved under `testdata/fuzz/FuzzDifferential*/`
-and is replayed by the seed step. Add `LIBINJECTION_FUZZ_VERBOSE=1` to print
-the input and the differing token dumps, and `KEEP_BASELINE=1` to keep
+command: an input found while fuzzing was saved under
+`testdata/fuzz/FuzzDifferential*/` and is replayed by the seed step; a failing
+seed is a `tests/` fixture or an `extraSeeds` entry in `fuzz_test.go`. Add
+`LIBINJECTION_FUZZ_VERBOSE=1` to print the input and the differing token
+dumps, and `KEEP_BASELINE=1` to keep
 `internal/baseline` for running `go test -tags differential` by hand.
 
-The pull-request CI job runs `scripts/differential.sh <PR base SHA> 45s`.
+CI (`.github/workflows/differential.yml`) runs
+`scripts/differential.sh <PR base SHA> 60s` on pull requests whose title starts
+with `refactor` (e.g. `refactor: split merge (#124)`). It is not run on other
+PRs because any bug fix or detection change diverges from its base by design.
+Title a behavior-preserving refactor PR accordingly, and still run the `5m`
+command locally first.
 
 `scripts/baseline_export.go.in` exports the unexported entry points the targets
 compare, and is compiled against the **base** commit's code. Its
@@ -124,7 +132,7 @@ go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0 unleash --workers 6 .
 KEEP_BASELINE=1 scripts/differential.sh origin/main 0
 go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0 unleash --workers 6 \
   --tags differential -E 'internal/' .
-rm -rf internal
+git clean -fX internal/baseline   # remove the copied files, keep doc.go
 ```
 
 Recorded run, 2026-12-04, gremlins v0.7.0 (go1.27.4 toolchain), default

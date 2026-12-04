@@ -37,8 +37,10 @@ func fuzzVerbose() bool {
 }
 
 // describeInput identifies a fuzz input in a failure message without leaking
-// it unless fuzzVerbose is set. The failing input itself is always written to
-// testdata/fuzz/<target>/ by the Go fuzzer.
+// it unless fuzzVerbose is set. In -fuzz mode the Go fuzzer also writes a new
+// failing input to testdata/fuzz/<target>/; a failing seed (a tests/ fixture
+// or an extraSeeds entry, replayed by plain go test) is saved nowhere, so
+// rerun with LIBINJECTION_FUZZ_VERBOSE=1 to see it.
 func describeInput(input string) string {
 	if fuzzVerbose() {
 		return fmt.Sprintf("%q", input)
