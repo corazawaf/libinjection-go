@@ -139,91 +139,86 @@ var urlStrippedEntities = []struct {
 	{"&NewLine;", '\n'},
 }
 
-// decodeStrippedEntity returns the character and the number of bytes consumed
-// when s starts with one of urlStrippedEntities, or (0, 0) otherwise.
-func decodeStrippedEntity(s string) (int, int) {
+// decodeNamedRef decodes the named character reference at the start of s,
+// which starts with '&'. Only urlStrippedEntities are decoded; for any other
+// name it returns a literal '&' consuming 1 byte.
+func decodeNamedRef(s string) (int, int) {
 	for _, e := range urlStrippedEntities {
 		if strings.HasPrefix(s, e.name) {
 			return e.val, len(e.name)
 		}
 	}
-	return 0, 0
+	// normally this would be for named entities
+	// but for this case we don't actually care
+	return '&', 1
 }
 
-//nolint:gocyclo // complexity 21, reduction tracked in #125
-func htmlDecodeByteAt(s string) (int, int) {
-	length := len(s)
-	val := 0
+// maxNumericRef is the largest numeric character reference value that
+// htmlDecodeByteAt decodes; above it, the reference is left undecoded.
+const maxNumericRef = 0x1000FF
 
-	if length == 0 {
-		return byteEOF, 0
-	}
-
-	if s[0] != '&' || length < 2 {
-		return int(s[0]), 1
-	}
-
-	if s[1] != '#' || len(s) < 3 {
-		if ch, consumed := decodeStrippedEntity(s); consumed > 0 {
-			return ch, consumed
+// digitValue returns the value of ch as a digit in base 10 or 16, or -1 if
+// ch is not a digit in that base.
+func digitValue(ch byte, base int) int {
+	if base == 16 {
+		if d := gsHexDecodeMap[ch]; d != 256 {
+			return d
 		}
-		// normally this would be for named entities
-		// but for this case we don't actually care
+		return -1
+	}
+	if ch >= '0' && ch <= '9' {
+		return int(ch - '0')
+	}
+	return -1
+}
+
+// decodeNumericRef decodes a numeric character reference whose digits, in
+// base 10 or 16, start at s[start] (after "&#" or "&#x"). It returns the value
+// and the number of bytes consumed, including a terminating ';' if present.
+// If s[start] is missing or not a digit, or the value exceeds maxNumericRef,
+// it returns a literal '&' consuming 1 byte.
+func decodeNumericRef(s string, start, base int) (int, int) {
+	if start >= len(s) {
 		return '&', 1
 	}
-
-	if s[2] == 'x' || s[2] == 'X' {
-		if len(s) < 4 {
-			return '&', 1
-		}
-		ch := int(s[3])
-		ch = gsHexDecodeMap[ch]
-		if ch == 256 {
-			// degenerate case '&#[?]'
-			return '&', 1
-		}
-		val = ch
-		i := 4
-
-		for i < length {
-			ch = int(s[i])
-			if ch == ';' {
-				return val, i + 1
-			}
-			ch = gsHexDecodeMap[ch]
-			if ch == 256 {
-				return val, i
-			}
-			val = val*16 + ch
-			if val > 0x1000FF {
-				return '&', 1
-			}
-			i++
-		}
-		return val, i
-	}
-	i := 2
-	ch := int(s[i])
-	if ch < '0' || ch > '9' {
+	val := digitValue(s[start], base)
+	if val < 0 {
+		// degenerate case '&#[?]'
 		return '&', 1
 	}
-	val = ch - '0'
-	i++
-	for i < length {
-		ch = int(s[i])
-		if ch == ';' {
+	i := start + 1
+	for ; i < len(s); i++ {
+		if s[i] == ';' {
 			return val, i + 1
 		}
-		if ch < '0' || ch > '9' {
+		d := digitValue(s[i], base)
+		if d < 0 {
 			return val, i
 		}
-		val = val*10 + (ch - '0')
-		if val > 0x1000FF {
+		val = val*base + d
+		if val > maxNumericRef {
 			return '&', 1
 		}
-		i++
 	}
 	return val, i
+}
+
+// htmlDecodeByteAt decodes the character or character reference at the start
+// of s. It returns the decoded value and the number of bytes consumed, or
+// (byteEOF, 0) when s is empty.
+func htmlDecodeByteAt(s string) (int, int) {
+	switch {
+	case len(s) == 0:
+		return byteEOF, 0
+	case s[0] != '&' || len(s) < 2:
+		return int(s[0]), 1
+	case s[1] != '#' || len(s) < 3:
+		return decodeNamedRef(s)
+	case s[2] == 'x' || s[2] == 'X':
+		return decodeNumericRef(s, 3, 16)
+	default:
+		return decodeNumericRef(s, 2, 10)
+	}
 }
 
 // Does an HTML encoded  binary string (const char*, length) start with
