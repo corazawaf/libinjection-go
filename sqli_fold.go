@@ -579,146 +579,243 @@ func (f *sqliFolder) foldRightBrace(b *sqliToken) foldAction {
 }
 
 // foldThreeTokens runs the C three-token rules on tokenVec[left],
-// tokenVec[left+1] and tokenVec[left+2], in order, until one matches.
-//
-//nolint:gocyclo // complexity of the C three-token rule chain, split next
+// tokenVec[left+1] and tokenVec[left+2], in order, until one matches. It is
+// split in two only to keep each function's complexity low.
 func (f *sqliFolder) foldThreeTokens() foldAction {
-	switch {
+	a, b, c := &f.s.tokenVec[f.left], &f.s.tokenVec[f.left+1], &f.s.tokenVec[f.left+2]
+	if act := f.foldThreeTokensBinary(a, b, c); act != foldNoMatch {
+		return act
+	}
+	return f.foldThreeTokensUnary(a, b, c)
+}
 
-	case f.s.tokenVec[f.left].category == sqliTokenTypeNumber &&
-		f.s.tokenVec[f.left+1].category == sqliTokenTypeOperator &&
-		f.s.tokenVec[f.left+2].category == sqliTokenTypeNumber:
-		f.pos -= 2
-		f.left = 0
-		return foldRestart
-	case f.s.tokenVec[f.left].category == sqliTokenTypeOperator &&
-		f.s.tokenVec[f.left+1].category != sqliTokenTypeLeftParenthesis &&
-		f.s.tokenVec[f.left+2].category == sqliTokenTypeOperator:
-		f.pos -= 2
-		f.left = 0
-		return foldRestart
-	case f.s.tokenVec[f.left].category == sqliTokenTypeLogicOperator &&
-		f.s.tokenVec[f.left+2].category == sqliTokenTypeLogicOperator:
-		f.pos -= 2
-		f.left = 0
-		return foldRestart
-	case f.s.tokenVec[f.left].category == sqliTokenTypeVariable &&
-		f.s.tokenVec[f.left+1].category == sqliTokenTypeOperator &&
-		(f.s.tokenVec[f.left+2].category == sqliTokenTypeVariable ||
-			f.s.tokenVec[f.left+2].category == sqliTokenTypeNumber ||
-			f.s.tokenVec[f.left+2].category == sqliTokenTypeBareWord):
-		f.pos -= 2
-		f.left = 0
-		return foldRestart
-	case (f.s.tokenVec[f.left].category == sqliTokenTypeBareWord ||
-		f.s.tokenVec[f.left].category == sqliTokenTypeNumber) &&
-		f.s.tokenVec[f.left+1].category == sqliTokenTypeOperator &&
-		(f.s.tokenVec[f.left+2].category == sqliTokenTypeNumber ||
-			f.s.tokenVec[f.left+2].category == sqliTokenTypeBareWord):
-		f.pos -= 2
-		f.left = 0
-		return foldRestart
-	case (f.s.tokenVec[f.left].category == sqliTokenTypeBareWord ||
-		f.s.tokenVec[f.left].category == sqliTokenTypeNumber ||
-		f.s.tokenVec[f.left].category == sqliTokenTypeVariable ||
-		f.s.tokenVec[f.left].category == sqliTokenTypeString) &&
-		f.s.tokenVec[f.left+1].category == sqliTokenTypeOperator &&
-		f.s.tokenVec[f.left+1].val[:f.s.tokenVec[f.left+1].len] == "::" &&
-		f.s.tokenVec[f.left+2].category == sqliTokenTypeSQLType:
-		f.pos -= 2
-		f.left = 0
-		f.s.statsFolds += 2
-		return foldRestart
-	case (f.s.tokenVec[f.left].category == sqliTokenTypeBareWord ||
-		f.s.tokenVec[f.left].category == sqliTokenTypeNumber ||
-		f.s.tokenVec[f.left].category == sqliTokenTypeString ||
-		f.s.tokenVec[f.left].category == sqliTokenTypeVariable) &&
-		f.s.tokenVec[f.left+1].category == sqliTokenTypeComma &&
-		(f.s.tokenVec[f.left+2].category == sqliTokenTypeNumber ||
-			f.s.tokenVec[f.left+2].category == sqliTokenTypeBareWord ||
-			f.s.tokenVec[f.left+2].category == sqliTokenTypeString ||
-			f.s.tokenVec[f.left+2].category == sqliTokenTypeVariable):
-		f.pos -= 2
-		f.left = 0
-		return foldRestart
-	case (f.s.tokenVec[f.left].category == sqliTokenTypeExpression ||
-		f.s.tokenVec[f.left].category == sqliTokenTypeGroup ||
-		f.s.tokenVec[f.left].category == sqliTokenTypeComma) &&
-		f.s.tokenVec[f.left+1].isUnaryOp() &&
-		f.s.tokenVec[f.left+2].category == sqliTokenTypeLeftParenthesis:
-		// got something like SELECT + (, LIMIT + (
-		// remove unary operator
-		f.s.tokenVec[f.left+1] = f.s.tokenVec[f.left+2]
-		f.pos--
-		f.left = 0
-		return foldRestart
-	case (f.s.tokenVec[f.left].category == sqliTokenTypeKeyword ||
-		f.s.tokenVec[f.left].category == sqliTokenTypeExpression ||
-		f.s.tokenVec[f.left].category == sqliTokenTypeGroup) &&
-		f.s.tokenVec[f.left+1].isUnaryOp() &&
-		(f.s.tokenVec[f.left+2].category == sqliTokenTypeNumber ||
-			f.s.tokenVec[f.left+2].category == sqliTokenTypeBareWord ||
-			f.s.tokenVec[f.left+2].category == sqliTokenTypeVariable ||
-			f.s.tokenVec[f.left+2].category == sqliTokenTypeString ||
-			f.s.tokenVec[f.left+2].category == sqliTokenTypeFunction):
-		// remove unary operators
-		// select -1
-		f.s.tokenVec[f.left+1] = f.s.tokenVec[f.left+2]
-		f.pos--
-		f.left = 0
-		return foldRestart
-	case f.s.tokenVec[f.left].category == sqliTokenTypeComma &&
-		f.s.tokenVec[f.left+1].isUnaryOp() &&
-		(f.s.tokenVec[f.left+2].category == sqliTokenTypeNumber ||
-			f.s.tokenVec[f.left+2].category == sqliTokenTypeBareWord ||
-			f.s.tokenVec[f.left+2].category == sqliTokenTypeVariable ||
-			f.s.tokenVec[f.left+2].category == sqliTokenTypeString):
-		// interesting case turn ", -1" --> ",1" PLUS we need to back up
-		// one token if possible to see if more folding can be done
-		// "1, -1" --> "1"
-		f.s.tokenVec[f.left+1] = f.s.tokenVec[f.left+2]
-		f.left = 0
-		f.pos -= 3
-		return foldRestart
-	case f.s.tokenVec[f.left].category == sqliTokenTypeComma &&
-		f.s.tokenVec[f.left+1].isUnaryOp() &&
-		f.s.tokenVec[f.left+2].category == sqliTokenTypeFunction:
-		// Separate case from above since you end up with
-		// 1,-sin(1) --> 1 (1)
-		// Here, just do
-		// 1,-sin(1) --> 1,sin(1)
-		// just remove unary operator
-		f.s.tokenVec[f.left+1] = f.s.tokenVec[f.left+2]
-		f.pos--
-		f.left = 0
-		return foldRestart
-	case f.s.tokenVec[f.left].category == sqliTokenTypeBareWord &&
-		f.s.tokenVec[f.left+1].category == sqliTokenTypeDot &&
-		f.s.tokenVec[f.left+2].category == sqliTokenTypeBareWord:
-		// ignore the '.n'
-		// typically is this database name .table
-		f.pos -= 2
-		f.left = 0
-		return foldRestart
-	case f.s.tokenVec[f.left].category == sqliTokenTypeExpression &&
-		f.s.tokenVec[f.left+1].category == sqliTokenTypeDot &&
-		f.s.tokenVec[f.left+2].category == sqliTokenTypeBareWord:
-		// select . `foo` --> select `foo`
-		f.s.tokenVec[f.left+1] = f.s.tokenVec[f.left+2]
-		f.pos--
-		f.left = 0
-		return foldRestart
-	case f.s.tokenVec[f.left].category == sqliTokenTypeFunction &&
-		f.s.tokenVec[f.left+1].category == sqliTokenTypeLeftParenthesis &&
-		f.s.tokenVec[f.left+2].category != sqliTokenTypeRightParenthesis:
-		// what's going on here
-		// Some SQL functions like USER() have 0 args
-		// if we get User(foo), then User is not a function
-		// This should be expanded since it eliminated a lot of false
-		// positives.
-		if toUpperCmp("USER", f.s.tokenVec[f.left].val[:f.s.tokenVec[f.left].len]) {
-			f.s.tokenVec[f.left].category = sqliTokenTypeBareWord
-		}
+// foldThreeTokensBinary runs the first seven three-token rules.
+func (f *sqliFolder) foldThreeTokensBinary(a, b, c *sqliToken) foldAction {
+	if act := f.foldNumberOperatorNumber(a, b, c); act != foldNoMatch {
+		return act
+	}
+	if act := f.foldOperatorXOperator(a, b, c); act != foldNoMatch {
+		return act
+	}
+	if act := f.foldLogicXLogic(a, c); act != foldNoMatch {
+		return act
+	}
+	if act := f.foldVariableOperatorValue(a, b, c); act != foldNoMatch {
+		return act
+	}
+	if act := f.foldWordOperatorWord(a, b, c); act != foldNoMatch {
+		return act
+	}
+	if act := f.foldDoubleColonCast(a, b, c); act != foldNoMatch {
+		return act
+	}
+	return f.foldValueCommaValue(a, b, c)
+}
+
+// foldThreeTokensUnary runs the last seven three-token rules.
+func (f *sqliFolder) foldThreeTokensUnary(a, b, c *sqliToken) foldAction {
+	if act := f.foldUnaryBeforeLeftParen(a, b, c); act != foldNoMatch {
+		return act
+	}
+	if act := f.foldUnaryBeforeOperand(a, b, c); act != foldNoMatch {
+		return act
+	}
+	if act := f.foldCommaUnaryOperand(a, b, c); act != foldNoMatch {
+		return act
+	}
+	if act := f.foldCommaUnaryFunction(a, b, c); act != foldNoMatch {
+		return act
+	}
+	if act := f.foldBareWordDotBareWord(a, b, c); act != foldNoMatch {
+		return act
+	}
+	if act := f.foldExpressionDotBareWord(a, b, c); act != foldNoMatch {
+		return act
+	}
+	return f.foldUserFunction(a, b, c)
+}
+
+// isWordOrNumber reports whether c is a bareword or a number.
+func isWordOrNumber(c byte) bool {
+	return c == sqliTokenTypeBareWord || c == sqliTokenTypeNumber
+}
+
+// Fold "1o1" -> "1".
+func (f *sqliFolder) foldNumberOperatorNumber(a, b, c *sqliToken) foldAction {
+	if a.category != sqliTokenTypeNumber || b.category != sqliTokenTypeOperator ||
+		c.category != sqliTokenTypeNumber {
+		return foldNoMatch
+	}
+	f.pos -= 2
+	f.left = 0
+	return foldRestart
+}
+
+// Fold "o?o" -> "o", unless the middle token is "(".
+func (f *sqliFolder) foldOperatorXOperator(a, b, c *sqliToken) foldAction {
+	if a.category != sqliTokenTypeOperator || b.category == sqliTokenTypeLeftParenthesis ||
+		c.category != sqliTokenTypeOperator {
+		return foldNoMatch
+	}
+	f.pos -= 2
+	f.left = 0
+	return foldRestart
+}
+
+// Fold "&?&" -> "&".
+func (f *sqliFolder) foldLogicXLogic(a, c *sqliToken) foldAction {
+	if a.category != sqliTokenTypeLogicOperator || c.category != sqliTokenTypeLogicOperator {
+		return foldNoMatch
+	}
+	f.pos -= 2
+	f.left = 0
+	return foldRestart
+}
+
+// Fold "vov", "vo1" and "von" -> "v".
+func (f *sqliFolder) foldVariableOperatorValue(a, b, c *sqliToken) foldAction {
+	if a.category != sqliTokenTypeVariable || b.category != sqliTokenTypeOperator ||
+		(c.category != sqliTokenTypeVariable && !isWordOrNumber(c.category)) {
+		return foldNoMatch
+	}
+	f.pos -= 2
+	f.left = 0
+	return foldRestart
+}
+
+// Fold "non", "no1", "1on" and "1o1" -> the first token.
+func (f *sqliFolder) foldWordOperatorWord(a, b, c *sqliToken) foldAction {
+	if !isWordOrNumber(a.category) || b.category != sqliTokenTypeOperator ||
+		!isWordOrNumber(c.category) {
+		return foldNoMatch
+	}
+	f.pos -= 2
+	f.left = 0
+	return foldRestart
+}
+
+// Fold a PostgreSQL cast "x::type" -> "x".
+func (f *sqliFolder) foldDoubleColonCast(a, b, c *sqliToken) foldAction {
+	if !isValueCategory(a.category) || b.category != sqliTokenTypeOperator ||
+		b.val[:b.len] != "::" || c.category != sqliTokenTypeSQLType {
+		return foldNoMatch
+	}
+	f.pos -= 2
+	f.left = 0
+	f.s.statsFolds += 2
+	return foldRestart
+}
+
+// Fold "x,y" -> "x" for barewords, numbers, strings and variables.
+func (f *sqliFolder) foldValueCommaValue(a, b, c *sqliToken) foldAction {
+	if !isValueCategory(a.category) || b.category != sqliTokenTypeComma ||
+		!isValueCategory(c.category) {
+		return foldNoMatch
+	}
+	f.pos -= 2
+	f.left = 0
+	return foldRestart
+}
+
+// got something like SELECT + (, LIMIT + (
+// remove unary operator
+func (f *sqliFolder) foldUnaryBeforeLeftParen(a, b, c *sqliToken) foldAction {
+	switch a.category {
+	case sqliTokenTypeExpression, sqliTokenTypeGroup, sqliTokenTypeComma:
+	default:
+		return foldNoMatch
+	}
+	if !b.isUnaryOp() || c.category != sqliTokenTypeLeftParenthesis {
+		return foldNoMatch
+	}
+	*b = *c
+	f.pos--
+	f.left = 0
+	return foldRestart
+}
+
+// remove unary operators
+// select -1
+func (f *sqliFolder) foldUnaryBeforeOperand(a, b, c *sqliToken) foldAction {
+	switch a.category {
+	case sqliTokenTypeKeyword, sqliTokenTypeExpression, sqliTokenTypeGroup:
+	default:
+		return foldNoMatch
+	}
+	if !b.isUnaryOp() || (!isValueCategory(c.category) && c.category != sqliTokenTypeFunction) {
+		return foldNoMatch
+	}
+	*b = *c
+	f.pos--
+	f.left = 0
+	return foldRestart
+}
+
+// interesting case turn ", -1" --> ",1" PLUS we need to back up
+// one token if possible to see if more folding can be done
+// "1, -1" --> "1"
+func (f *sqliFolder) foldCommaUnaryOperand(a, b, c *sqliToken) foldAction {
+	if a.category != sqliTokenTypeComma || !b.isUnaryOp() || !isValueCategory(c.category) {
+		return foldNoMatch
+	}
+	*b = *c
+	f.left = 0
+	f.pos -= 3
+	return foldRestart
+}
+
+// Separate case from above since you end up with
+// 1,-sin(1) --> 1 (1)
+// Here, just do
+// 1,-sin(1) --> 1,sin(1)
+// just remove unary operator
+func (f *sqliFolder) foldCommaUnaryFunction(a, b, c *sqliToken) foldAction {
+	if a.category != sqliTokenTypeComma || !b.isUnaryOp() || c.category != sqliTokenTypeFunction {
+		return foldNoMatch
+	}
+	*b = *c
+	f.pos--
+	f.left = 0
+	return foldRestart
+}
+
+// ignore the '.n'
+// typically is this database name .table
+func (f *sqliFolder) foldBareWordDotBareWord(a, b, c *sqliToken) foldAction {
+	if a.category != sqliTokenTypeBareWord || b.category != sqliTokenTypeDot ||
+		c.category != sqliTokenTypeBareWord {
+		return foldNoMatch
+	}
+	f.pos -= 2
+	f.left = 0
+	return foldRestart
+}
+
+// select . `foo` --> select `foo`
+func (f *sqliFolder) foldExpressionDotBareWord(a, b, c *sqliToken) foldAction {
+	if a.category != sqliTokenTypeExpression || b.category != sqliTokenTypeDot ||
+		c.category != sqliTokenTypeBareWord {
+		return foldNoMatch
+	}
+	*b = *c
+	f.pos--
+	f.left = 0
+	return foldRestart
+}
+
+// what's going on here
+// Some SQL functions like USER() have 0 args
+// if we get User(foo), then User is not a function
+// This should be expanded since it eliminated a lot of false
+// positives.
+// No `continue` in C.
+func (f *sqliFolder) foldUserFunction(a, b, c *sqliToken) foldAction {
+	if a.category != sqliTokenTypeFunction || b.category != sqliTokenTypeLeftParenthesis ||
+		c.category == sqliTokenTypeRightParenthesis {
+		return foldNoMatch
+	}
+	if toUpperCmp("USER", a.val[:a.len]) {
+		a.category = sqliTokenTypeBareWord
 	}
 	return foldNext
 }
