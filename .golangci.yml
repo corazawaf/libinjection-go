@@ -1,6 +1,6 @@
 # golangci-lint supplies the cyclomatic-complexity gate.
 #
-# The limit applies repo-wide. The 21 functions that already exceed it carry an
+# The limit applies repo-wide. The functions that already exceed it carry an
 # explicit //nolint:gocyclo naming their complexity and the issue tracking their
 # reduction, so the exemption is per function rather than per file or per diff.
 #
