@@ -272,7 +272,8 @@ func (f *sqliFolder) foldTwoTokensAfterLeftParen(a, b *sqliToken) foldAction {
 }
 
 // foldTwoTokensAfterWord runs two-token rule 5, then whichever of rules 7, 8
-// and 10 the left token's category allows.
+// and 10 the left token's category allows. Rule 5 never matches a variable
+// (merge does not accept one as the first word); it is tried anyway, as in C.
 func (f *sqliFolder) foldTwoTokensAfterWord(a, b *sqliToken) foldAction {
 	if act := f.foldMergeWords(a, b); act != foldNoMatch {
 		return act
