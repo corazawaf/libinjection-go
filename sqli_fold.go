@@ -570,7 +570,7 @@ func (f *sqliFolder) foldLeftBrace(a, b *sqliToken) foldAction {
 	//
 	// select { ``.``.id }; -- valid!!
 	// select { ``.``.``.id }; --invalid
-	// select ``.``.id; --invalid     todo: this is valid
+	// select ``.``.id; --invalid     (it is in fact valid)
 	// select { ``.id }; --invalid
 	//
 	// so it appears {``.``.id} is a magic case

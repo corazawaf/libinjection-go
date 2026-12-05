@@ -133,16 +133,18 @@ func TestFoldTokenEdges(t *testing.T) {
 	}
 	const flags = sqliFlagQuoteNone | sqliFlagSQLAnsi
 	for _, tt := range tests {
-		s := new(sqliState)
-		sqliInit(s, tt.input, flags)
-		fp := s.sqliFingerprint(flags)
-		got := make([]string, 0, len(fp))
-		for i := range len(fp) {
-			got = append(got, printToken(&s.tokenVec[i]))
-		}
-		if g := strings.Join(got, "; "); g != tt.want {
-			t.Errorf("folded tokens of %q = %q, want %q", tt.input, g, tt.want)
-		}
+		t.Run(tt.input, func(t *testing.T) {
+			s := new(sqliState)
+			sqliInit(s, tt.input, flags)
+			fp := s.sqliFingerprint(flags)
+			got := make([]string, 0, len(fp))
+			for i := range len(fp) {
+				got = append(got, printToken(&s.tokenVec[i]))
+			}
+			if g := strings.Join(got, "; "); g != tt.want {
+				t.Errorf("folded tokens of %q = %q, want %q", tt.input, g, tt.want)
+			}
+		})
 	}
 }
 
