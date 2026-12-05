@@ -32,6 +32,42 @@ func TestTokenizeEdges(t *testing.T) {
 		// parseNumber: '9' is an exponent digit.
 		{"exponent 9", "1e9", "1 1e9"},
 		{"signed exponent 9", "1E+9", "1 1E+9"},
+		// parseNumber: an exponent marker without exponent digits emits no
+		// token (MySQL ignores "1.e"); the dangling sign is consumed too.
+		{"bare exponent", "1e", ""},
+		{"bare signed exponent", "1E-", ""},
+		{"bare exponent before paren", "1.e(1)", "( (\n1 1\n) )"},
+		// parseNumber: a lone '.' is a dot token; with digits it is a number.
+		{"lone dot", ".", ". ."},
+		{"dot exponent", ".e1", ". .\nn e1"},
+		{"leading dot", ".5", "1 .5"},
+		{"trailing dot", "1.", "1 1."},
+		// parseNumber: 0x / 0b prefixes need at least one digit of their base.
+		{"hex prefix only", "0xg", "n 0x\nn g"},
+		{"hex number", "0X1f", "1 0X1f"},
+		{"binary prefix only", "0b2", "n 0b\n1 2"},
+		{"binary number", "0b012", "1 0b01\n1 2"},
+		{"double zero", "00x", "1 00\nn x"},
+		// parseNumber: Oracle d/f suffix is kept at end of input, before
+		// whitespace, ';' or 'u'/'U', and otherwise left for the next token.
+		{"oracle suffix at end", "1F", "1 1F"},
+		{"oracle suffix D", "1.5D ", "1 1.5D"},
+		{"oracle suffix before space", "1f ", "1 1f"},
+		{"oracle suffix before tab", "1f\tx", "1 1f\nn x"},
+		{"oracle suffix before newline", "1d\nx", "1 1d\nn x"},
+		{"oracle suffix before CR", "1F\rx", "1 1F\nn x"},
+		{"oracle suffix before FF", "1D\fx", "1 1D\nn x"},
+		{"oracle suffix before NUL", "1f\x00x", "1 1f\nn x"},
+		{"oracle suffix before vtab", "1f\v", "1 1f"},
+		{"oracle suffix before nbsp", "1f\xa0", "1 1f"},
+		{"oracle suffix before semicolon", "1.5d;", "1 1.5d\n; ;"},
+		{"oracle suffix before u", "1fu", "1 1f\nn u"},
+		{"oracle suffix before U", "1dUNION", "1 1d\nU UNION"},
+		{"oracle suffix before other", "1fx", "1 1\nn fx"},
+		{"oracle suffix before colon", "1f:", "1 1\nn f\no :"},
+		{"oracle suffix after exponent", "1e-3d u", "1 1e-3d\nn u"},
+		{"oracle suffix after exponent before other", "1e5fa", "1 1e5\nn fa"},
+		{"no oracle suffix", "123FROM", "1 123\nk FROM"},
 		// parseWord / assign: values are truncated to tokenSize-1 bytes, and
 		// keyword lookup only happens below tokenSize.
 		{"word of 31 bytes", strings.Repeat("a", 31), "n " + strings.Repeat("a", 31)},
