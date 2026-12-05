@@ -152,7 +152,7 @@ field (the differential token dump does catch these), counters only compared
 against zero, unreachable branches in `notWhitelist`, and the `'<'` shortcut in
 `IsXSS` (proven sound by `FuzzIsXSS`). The rest are real gaps, mostly in
 `fold` (5-token reset patterns, loop bounds, the `IF` after `;` rule, SQL type
-and comma folds), `merge` length limit, the HTML5 comment/CDATA/doctype
+and comma folds), the HTML5 comment/CDATA/doctype
 scanners and the Oracle float suffix in `parseNumber`: a refactor of one of
 those functions should not rely on the fixtures alone and must run the
 differential harness with a `FUZZTIME` of at least `5m`.

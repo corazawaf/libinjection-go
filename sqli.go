@@ -135,46 +135,52 @@ func (s *sqliState) sqliFingerprint(flags int) string {
 // new value is special using the PHRASES mapping.
 //
 // Example: "UNION" + "ALL" = "UNION ALL"
-//
-//nolint:gocyclo // complexity 20, reduction tracked in #124
 func (s *sqliState) merge(tokenA, tokenB *sqliToken) bool {
-	// first token is of right type?
-	if !(tokenA.category == sqliTokenTypeKeyword ||
-		tokenA.category == sqliTokenTypeBareWord ||
-		tokenA.category == sqliTokenTypeOperator ||
-		tokenA.category == sqliTokenTypeUnion ||
-		tokenA.category == sqliTokenTypeFunction ||
-		tokenA.category == sqliTokenTypeExpression ||
-		tokenA.category == sqliTokenTypeTSQL ||
-		tokenA.category == sqliTokenTypeSQLType) {
-		return false
-	}
-
-	if !(tokenB.category == sqliTokenTypeKeyword ||
-		tokenB.category == sqliTokenTypeBareWord ||
-		tokenB.category == sqliTokenTypeOperator ||
-		tokenB.category == sqliTokenTypeUnion ||
-		tokenB.category == sqliTokenTypeFunction ||
-		tokenB.category == sqliTokenTypeExpression ||
-		tokenB.category == sqliTokenTypeTSQL ||
-		tokenB.category == sqliTokenTypeSQLType ||
-		tokenB.category == sqliTokenTypeLogicOperator) {
-		return false
-	}
-
-	// +1 for space in the middle
-	if tokenA.len+tokenB.len+1 > tokenSize {
-		// make sure there is room for ending null
+	if !canMerge(tokenA, tokenB) {
 		return false
 	}
 
 	tmp := tokenA.val[:tokenA.len] + " " + tokenB.val[:tokenB.len]
 	ch := s.lookupWord(sqliLookupWord, tmp)
-	if ch != byteNull {
-		tokenA.assign(ch, tokenA.pos, len(tmp), tmp)
+	if ch == byteNull {
+		return false
+	}
+	tokenA.assign(ch, tokenA.pos, len(tmp), tmp)
+	return true
+}
+
+// canMerge reports whether tokenA and tokenB have categories that may form a
+// compound phrase and whether the phrase, with a space in the middle, is at
+// most tokenSize bytes long. (C libinjection rejects a phrase of exactly
+// LIBINJECTION_SQLI_TOKEN_SIZE bytes; no phrase in sqlKeywords is that long.)
+func canMerge(tokenA, tokenB *sqliToken) bool {
+	return isMergeableFirst(tokenA.category) &&
+		isMergeableSecond(tokenB.category) &&
+		tokenA.len+tokenB.len+1 <= tokenSize
+}
+
+// isMergeableFirst reports whether a token of this category can be the first
+// word of a compound phrase.
+func isMergeableFirst(category byte) bool {
+	switch category {
+	case sqliTokenTypeKeyword,
+		sqliTokenTypeBareWord,
+		sqliTokenTypeOperator,
+		sqliTokenTypeUnion,
+		sqliTokenTypeFunction,
+		sqliTokenTypeExpression,
+		sqliTokenTypeTSQL,
+		sqliTokenTypeSQLType:
 		return true
 	}
 	return false
+}
+
+// isMergeableSecond reports whether a token of this category can be the
+// second word of a compound phrase: any first-word category, or a logic
+// operator.
+func isMergeableSecond(category byte) bool {
+	return category == sqliTokenTypeLogicOperator || isMergeableFirst(category)
 }
 
 // parses and folds input, up to 5 tokens

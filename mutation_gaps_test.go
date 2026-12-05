@@ -1,6 +1,7 @@
 package libinjection
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -176,6 +177,48 @@ func checkMerge(t *testing.T, head, last string, want byte) {
 	if got && (a.category != want || a.val != head+" "+last || a.len != len(a.val)) {
 		t.Fatalf("merge(%q, %q) gave token (%c, %q, len %d), want (%c, %q)",
 			head, last, a.category, a.val, a.len, want, head+" "+last)
+	}
+}
+
+// TestMergeableCategories checks the category predicates merge uses against
+// every byte, including UNION as the second word, which no phrase in
+// sqlKeywords exercises.
+func TestMergeableCategories(t *testing.T) {
+	for c := 0; c < 256; c++ {
+		b := byte(c)
+		if got, want := isMergeableFirst(b), strings.IndexByte(mergeableA, b) >= 0; got != want {
+			t.Errorf("isMergeableFirst(%q) = %v, want %v", b, got, want)
+		}
+		if got, want := isMergeableSecond(b), strings.IndexByte(mergeableB, b) >= 0; got != want {
+			t.Errorf("isMergeableSecond(%q) = %v, want %v", b, got, want)
+		}
+	}
+}
+
+// TestCanMergeLengthLimit checks the merged-length bound at the limit, which
+// no phrase in sqlKeywords is long enough to reach. It pins the current Go
+// behavior (a phrase of exactly tokenSize bytes is allowed), which is one byte
+// looser than C libinjection; changing that is a behavior change, not a refactor.
+func TestCanMergeLengthLimit(t *testing.T) {
+	tests := []struct {
+		lenA, lenB int
+		want       bool
+	}{
+		{1, 1, true},
+		{15, tokenSize - 16, true}, // 15 + 16 + 1 == tokenSize
+		{15, tokenSize - 15, false},
+		{tokenSize - 2, 1, true},
+		{tokenSize - 1, 1, false},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%d+%d", tt.lenA, tt.lenB), func(t *testing.T) {
+			var a, b sqliToken
+			a.assign(sqliTokenTypeKeyword, 0, tt.lenA, strings.Repeat("A", tt.lenA))
+			b.assign(sqliTokenTypeUnion, 0, tt.lenB, strings.Repeat("B", tt.lenB))
+			if got := canMerge(&a, &b); got != tt.want {
+				t.Errorf("canMerge(len %d, len %d) = %v, want %v", tt.lenA, tt.lenB, got, tt.want)
+			}
+		})
 	}
 }
 
