@@ -1,6 +1,7 @@
 package libinjection
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -204,12 +205,14 @@ func TestCanMergeLengthLimit(t *testing.T) {
 		{tokenSize - 1, 1, false},
 	}
 	for _, tt := range tests {
-		var a, b sqliToken
-		a.assign(sqliTokenTypeKeyword, 0, tt.lenA, strings.Repeat("A", tt.lenA))
-		b.assign(sqliTokenTypeUnion, 0, tt.lenB, strings.Repeat("B", tt.lenB))
-		if got := canMerge(&a, &b); got != tt.want {
-			t.Errorf("canMerge(len %d, len %d) = %v, want %v", tt.lenA, tt.lenB, got, tt.want)
-		}
+		t.Run(fmt.Sprintf("%d+%d", tt.lenA, tt.lenB), func(t *testing.T) {
+			var a, b sqliToken
+			a.assign(sqliTokenTypeKeyword, 0, tt.lenA, strings.Repeat("A", tt.lenA))
+			b.assign(sqliTokenTypeUnion, 0, tt.lenB, strings.Repeat("B", tt.lenB))
+			if got := canMerge(&a, &b); got != tt.want {
+				t.Errorf("canMerge(len %d, len %d) = %v, want %v", tt.lenA, tt.lenB, got, tt.want)
+			}
+		})
 	}
 }
 
