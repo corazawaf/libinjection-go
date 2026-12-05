@@ -134,10 +134,12 @@ func TestNotWhitelistNumberSlashStar(t *testing.T) {
 		{"1-*", false},
 	}
 	for _, tt := range tests {
-		s := numberDashCommentState(tt.input)
-		if got := s.notWhitelist(); got != tt.want {
-			t.Errorf("notWhitelist() on %q = %v, want %v", tt.input, got, tt.want)
-		}
+		t.Run(tt.input, func(t *testing.T) {
+			s := numberDashCommentState(tt.input)
+			if got := s.notWhitelist(); got != tt.want {
+				t.Errorf("notWhitelist() on %q = %v, want %v", tt.input, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -159,16 +161,18 @@ func TestNotWhitelistThreeTokenKeyword(t *testing.T) {
 		{"UNION", false},
 	}
 	for _, tt := range tests {
-		s := new(sqliState)
-		sqliInit(s, "x", sqliFlagQuoteNone|sqliFlagSQLAnsi)
-		s.fingerprint = string([]byte{sqliTokenTypeBareWord, sqliTokenTypeKeyword, sqliTokenTypeBareWord})
-		s.statsTokens = 3
-		s.tokenVec[1].category = sqliTokenTypeKeyword
-		s.tokenVec[1].val = tt.keyword
-		s.tokenVec[1].len = len(tt.keyword)
-		if got := s.notWhitelist(); got != tt.want {
-			t.Errorf("notWhitelist() with keyword %q = %v, want %v", tt.keyword, got, tt.want)
-		}
+		t.Run(tt.keyword, func(t *testing.T) {
+			s := new(sqliState)
+			sqliInit(s, "x", sqliFlagQuoteNone|sqliFlagSQLAnsi)
+			s.fingerprint = string([]byte{sqliTokenTypeBareWord, sqliTokenTypeKeyword, sqliTokenTypeBareWord})
+			s.statsTokens = 3
+			s.tokenVec[1].category = sqliTokenTypeKeyword
+			s.tokenVec[1].val = tt.keyword
+			s.tokenVec[1].len = len(tt.keyword)
+			if got := s.notWhitelist(); got != tt.want {
+				t.Errorf("notWhitelist() with keyword %q = %v, want %v", tt.keyword, got, tt.want)
+			}
+		})
 	}
 }
 
