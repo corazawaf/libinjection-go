@@ -359,29 +359,34 @@ func TestNotWhitelistEdgeCases(t *testing.T) {
 	}
 }
 
+// numberDashCommentState builds a synthetic "1c" fingerprint state over input
+// for calling notWhitelist directly, where:
+//   - tokenVec[0] is a number of length 1
+//   - tokenVec[1] is a dash-style comment (val starts with '-'); a block
+//     comment would return true before reaching the Number+Comment checks
+//   - statsTokens == 2 (no folding)
+//
+// The verdict then depends on s.input[1] and s.input[2].
+func numberDashCommentState(input string) *sqliState {
+	s := new(sqliState)
+	sqliInit(s, input, sqliFlagQuoteNone|sqliFlagSQLAnsi)
+	s.fingerprint = string([]byte{sqliTokenTypeNumber, sqliTokenTypeComment})
+	s.statsTokens = 2
+	s.tokenVec[0].category = sqliTokenTypeNumber
+	s.tokenVec[0].len = 1
+	s.tokenVec[1].category = sqliTokenTypeComment
+	s.tokenVec[1].val = "-"
+	s.tokenVec[1].len = 1
+	return s
+}
+
 // TestNotWhitelistDirectState exercises the rarely-reached branches in the
 // Number+Comment block of notWhitelist that cannot be triggered via IsSQLi.
 // We call notWhitelist directly with a crafted sqliState.
 func TestNotWhitelistDirectState(t *testing.T) {
-	// Construct a synthetic "1c" fingerprint state where:
-	//   - tokenVec[0] is a number of length 1
-	//   - tokenVec[1] is a dash-style comment (val starts with '-'); a block
-	//     comment would return true before reaching these branches
-	//   - statsTokens == 2 (no folding)
 	// The char at s.input[1] is '-', which bypasses the '/' and whitespace checks
 	// and reaches the double-dash check or the final return-false path.
-	makeState := func(input string) *sqliState {
-		s := new(sqliState)
-		sqliInit(s, input, sqliFlagQuoteNone|sqliFlagSQLAnsi)
-		s.fingerprint = string([]byte{sqliTokenTypeNumber, sqliTokenTypeComment})
-		s.statsTokens = 2
-		s.tokenVec[0].category = sqliTokenTypeNumber
-		s.tokenVec[0].len = 1
-		s.tokenVec[1].category = sqliTokenTypeComment
-		s.tokenVec[1].val = "-"
-		s.tokenVec[1].len = 1
-		return s
-	}
+	makeState := numberDashCommentState
 
 	t.Run("double-dash pattern is SQLi", func(t *testing.T) {
 		// input[1]=='-' and input[2]=='-': ch=='-' and next=='-' → return true
