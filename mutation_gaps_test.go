@@ -95,9 +95,11 @@ func TestFoldEdges(t *testing.T) {
 		{"1 1 `", "11c"},
 	}
 	for _, tt := range tests {
-		if got, _ := sqliFoldDump(tt.input, sqliFlagQuoteNone|sqliFlagSQLAnsi); got != tt.want {
-			t.Errorf("fingerprint of %q = %q, want %q", tt.input, got, tt.want)
-		}
+		t.Run(tt.input, func(t *testing.T) {
+			if got, _ := sqliFoldDump(tt.input, sqliFlagQuoteNone|sqliFlagSQLAnsi); got != tt.want {
+				t.Errorf("fingerprint of %q = %q, want %q", tt.input, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -113,9 +115,11 @@ func TestNotWhitelistNumberSpaceComment(t *testing.T) {
 		{"1!--", "", false},
 	}
 	for _, tt := range tests {
-		if got, fp := IsSQLi(tt.input); got != tt.detected || fp != tt.fingerprint {
-			t.Errorf("IsSQLi(%q) = (%v, %q), want (%v, %q)", tt.input, got, fp, tt.detected, tt.fingerprint)
-		}
+		t.Run(tt.input, func(t *testing.T) {
+			if got, fp := IsSQLi(tt.input); got != tt.detected || fp != tt.fingerprint {
+				t.Errorf("IsSQLi(%q) = (%v, %q), want (%v, %q)", tt.input, got, fp, tt.detected, tt.fingerprint)
+			}
+		})
 	}
 }
 
@@ -144,9 +148,11 @@ func TestMergePhraseTable(t *testing.T) {
 			continue
 		}
 		phrases++
-		for _, head := range []string{phrase[:i], strings.ToLower(phrase[:i])} {
-			checkMerge(t, head, phrase[i+1:], want)
-		}
+		t.Run(phrase, func(t *testing.T) {
+			for _, head := range []string{phrase[:i], strings.ToLower(phrase[:i])} {
+				checkMerge(t, head, phrase[i+1:], want)
+			}
+		})
 	}
 	if phrases == 0 {
 		t.Fatal("no multi-word phrases in sqlKeywords")
@@ -184,9 +190,11 @@ func TestToUpperCmpLetterBounds(t *testing.T) {
 		{"AZ", "a", false},
 	}
 	for _, tt := range tests {
-		if got := toUpperCmp(tt.expected, tt.s); got != tt.want {
-			t.Errorf("toUpperCmp(%q, %q) = %v, want %v", tt.expected, tt.s, got, tt.want)
-		}
+		t.Run(tt.expected+"/"+tt.s, func(t *testing.T) {
+			if got := toUpperCmp(tt.expected, tt.s); got != tt.want {
+				t.Errorf("toUpperCmp(%q, %q) = %v, want %v", tt.expected, tt.s, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -233,9 +241,11 @@ func TestHTML5TagNameLetterBounds(t *testing.T) {
 		{"</{>", "TAG_COMMENT,1,{"},
 	}
 	for _, tt := range tests {
-		if got := h5Dump(tt.input); got != tt.want {
-			t.Errorf("html5 tokens of %q:\n%s\nwant:\n%s", tt.input, got, tt.want)
-		}
+		t.Run(tt.input, func(t *testing.T) {
+			if got := h5Dump(tt.input); got != tt.want {
+				t.Errorf("html5 tokens of %q:\n%s\nwant:\n%s", tt.input, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -247,8 +257,10 @@ func TestIsBlackURLSkipsLeadingHighBytes(t *testing.T) {
 		"\x7fjavascript:alert(1)",
 		"\x80javascript:alert(1)",
 	} {
-		if !isBlackURL(input) {
-			t.Errorf("isBlackURL(%q) = false, want true", input)
-		}
+		t.Run(input, func(t *testing.T) {
+			if !isBlackURL(input) {
+				t.Errorf("isBlackURL(%q) = false, want true", input)
+			}
+		})
 	}
 }
