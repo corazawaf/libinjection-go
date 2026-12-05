@@ -30,7 +30,7 @@ module="$(go list -m)"
 cleanup() {
 	find "$dest" -maxdepth 1 -type f ! -name doc.go -delete
 }
-if [ "${KEEP_BASELINE:-0}" != 1 ]; then
+if [[ "${KEEP_BASELINE:-0}" != 1 ]]; then
 	trap cleanup EXIT
 fi
 
@@ -42,7 +42,7 @@ die() {
 cleanup
 git ls-tree --name-only "$base_sha" | grep '\.go$' | grep -v '_test\.go$' |
 	while read -r f; do
-		[ "$f" != doc.go ] || die "base has a root doc.go, which would clash with the placeholder"
+		[[ "$f" != doc.go ]] || die "base has a root doc.go, which would clash with the placeholder"
 		git show "$base_sha:$f" |
 			awk '!done && /^package libinjection([ \t]|$)/ { print "package baseline"; done = 1; next } { print }' \
 				>"$dest/$f"
@@ -67,7 +67,7 @@ echo "differential: baseline $base_sha vs working tree, fuzztime $fuzztime"
 # Seed corpus first: every tests/ fixture and any saved testdata/fuzz entry.
 go test -tags differential -run '^FuzzDifferential' -count=1 .
 
-if [ "$fuzztime" != 0 ]; then
+if [[ "$fuzztime" != 0 ]]; then
 	for target in FuzzDifferentialSQLi FuzzDifferentialXSS; do
 		go test -tags differential -run '^$' -fuzz "^${target}\$" -fuzztime "$fuzztime" .
 	done
