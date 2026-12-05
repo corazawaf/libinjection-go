@@ -1,0 +1,37 @@
+name: Differential fuzz
+
+# Compares a refactor PR against its base commit; see "Differential fuzzing"
+# in README.md. The harness fails on ANY change in detection behavior, so it
+# only runs on PRs that claim none: those titled "refactor..." (conventional
+# commits). Bug fixes and detection changes are expected to diverge.
+#
+# A failure names the input only by length and SHA-256: a divergence may be a
+# detection bypass, so reproduce it locally rather than in a public log.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE"
+
+permissions: {}
+
+jobs:
+  differential:
+    if: startsWith(github.event.pull_request.title, 'refactor')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: '1.26.x'
+      - name: Differential fuzz against the PR base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: scripts/differential.sh "$BASE_SHA" 60s

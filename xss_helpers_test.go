@@ -16,6 +16,10 @@ func TestAsciiEqualFold(t *testing.T) {
 		{name: "equal length, b uppercase", a: "doctype", b: "DOCTYPE", want: true},
 		{name: "equal length, mismatch", a: "data", b: "date", want: false},
 		{name: "different length", a: "data", b: "dat", want: false},
+		// ASCII letter bounds: only A-Z fold, not the bytes around them.
+		{name: "letter bounds fold", a: "AZaz", b: "azAZ", want: true},
+		{name: "bytes beside A and Z do not fold", a: "@[", b: "`{", want: false},
+		{name: "bytes beside a and z do not fold", a: "`{", b: "@[", want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -57,6 +61,11 @@ func TestHtmlDecodeByteAt(t *testing.T) {
 		{name: "hex uppercase X valid", input: "&#X5", wantVal: 5, wantConsumed: 4},
 		{name: "hex non-hex terminator", input: "&#x5G", wantVal: 5, wantConsumed: 4},
 		{name: "hex overflow", input: "&#x1000FF5", wantVal: '&', wantConsumed: 1},
+		// The overflow limit is inclusive of 0x1000FF in both bases.
+		{name: "decimal at limit", input: "&#1048831;", wantVal: 0x1000FF, wantConsumed: 10},
+		{name: "decimal above limit", input: "&#1048832;", wantVal: '&', wantConsumed: 1},
+		{name: "hex at limit", input: "&#x1000FF;", wantVal: 0x1000FF, wantConsumed: 10},
+		{name: "hex above limit", input: "&#x100100;", wantVal: '&', wantConsumed: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
