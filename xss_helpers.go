@@ -9,8 +9,13 @@ import (
 // (currently "ON" + "WEBKITCURRENTPLAYBACKTARGETISWIRELESSCHANGED" = 48).
 const maxNormalizedTokenLen = 64
 
+// isH5White matches C's h5_is_white, where strchr(" \t\n\v\f\r", ch) also
+// matches the NUL terminating the accept set, so NUL is whitespace to the
+// tokenizer (skipWhite already lists 0x00, as C's h5_skip_white does with an
+// "IE only" note). Without it an attribute name like "hre\x00f" stays a
+// single token instead of splitting into "hre" and "f" as in C.
 func isH5White(ch byte) bool {
-	return ch == '\n' || ch == '\t' || ch == '\v' || ch == '\f' || ch == '\r' || ch == ' '
+	return ch == '\n' || ch == '\t' || ch == '\v' || ch == '\f' || ch == '\r' || ch == ' ' || ch == 0
 }
 
 // asciiEqualFold compares two equal-length ASCII strings case-insensitively
